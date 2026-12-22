@@ -36,7 +36,7 @@ services:
     restart: unless-stopped
     environment:
       # 모듈(nakama/modules)을 바꾸면 올려서 Nakama를 다시 켠다.
-      MODULES_VERSION: "2"
+      MODULES_VERSION: "3"
     depends_on:
       postgres:
         condition: service_healthy
