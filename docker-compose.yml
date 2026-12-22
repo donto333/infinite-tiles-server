@@ -36,7 +36,7 @@ services:
     restart: unless-stopped
     environment:
       # 모듈(nakama/modules)을 바꾸면 올려서 Nakama를 다시 켠다.
-      MODULES_VERSION: "3"
+      MODULES_VERSION: "4"
     depends_on:
       postgres:
         condition: service_healthy
@@ -51,6 +51,8 @@ services:
         --runtime.js_entrypoint index.js
         --session.token_expiry_sec 604800
         --database.max_open_conns 100
+        --matchmaker.interval_sec 2
+        --matchmaker.max_intervals 10
         --console.username admin
         --console.password ${CONSOLE_PASSWORD}
         --logger.level INFO
