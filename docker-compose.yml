@@ -40,9 +40,11 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    # http_key(서버끼리 부르는 열쇠, 2026-12-23 보안 점검): 기본값 defaulthttpkey면 누구나 로그인 없이 RPC를 부를 수 있어
+    # 비밀값(POSTGRES_PASSWORD)으로 만든다. 게임은 쓰지 않는다. -x는 명령을 로그에 찍으므로 -ec만 쓴다.
     entrypoint:
       - /bin/sh
-      - -ecx
+      - -ec
       - >
         /nakama/nakama migrate up --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama &&
         exec /nakama/nakama --name tiles1
@@ -54,6 +56,7 @@ services:
         --matchmaker.interval_sec 2
         --socket.max_request_size_bytes 1048576
         --matchmaker.max_intervals 10
+        --runtime.http_key http${POSTGRES_PASSWORD}
         --console.username admin
         --console.password ${CONSOLE_PASSWORD}
         --logger.level INFO
