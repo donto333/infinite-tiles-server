@@ -1,0 +1,109 @@
+# 무한의 발판 서버(2026-12-22, 주사위 영웅전 server/를 옮김): Nakama(게임 서버) + PostgreSQL(데이터베이스) + Caddy(https 주소).
+# 값(비밀번호·주소)은 setup.sh가 만든 .env에서 읽는다. .env는 저장소에 올리지 않는다.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nakama
+      POSTGRES_USER: nakama
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # 메모리에 맞춘 설정(2026-11-27): 켤 때 서버 메모리를 읽어 정한다. Vultr에서 서버를 키운 뒤 다시 켜지면
+    # 손대지 않아도 큰 메모리를 쓴다. 공유 버퍼 1/4, 캐시 예상 3/4, 정리용 1/16(최대 1GB).
+    # 연결 수 150은 Nakama(최대 100)·운영 콘솔·백업이 함께 쓰기에 넉넉한 값이다.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mem=$$(awk '/MemTotal/ {print int($$2 / 1024)}' /proc/meminfo);
+        maint=$$((mem / 16)); [ "$$maint" -gt 1024 ] && maint=1024;
+        exec docker-entrypoint.sh postgres
+        -c max_connections=150
+        -c shared_buffers=$$((mem / 4))MB
+        -c effective_cache_size=$$((mem * 3 / 4))MB
+        -c maintenance_work_mem=$${maint}MB
+        -c work_mem=4MB
+        -c checkpoint_completion_target=0.9
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nakama -d nakama"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  nakama:
+    image: heroiclabs/nakama:3.22.0
+    restart: unless-stopped
+    environment:
+      # 모듈(nakama/modules)을 바꾸면 올려서 Nakama를 다시 켠다.
+      MODULES_VERSION: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -ecx
+      - >
+        /nakama/nakama migrate up --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama &&
+        exec /nakama/nakama --name tiles1
+        --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama
+        --socket.server_key ${SERVER_KEY}
+        --runtime.js_entrypoint index.js
+        --session.token_expiry_sec 604800
+        --database.max_open_conns 100
+        --console.username admin
+        --console.password ${CONSOLE_PASSWORD}
+        --logger.level INFO
+    volumes:
+      - ./nakama/modules:/nakama/data/modules
+    # 바깥에 직접 열지 않는다. 7350(API)은 Caddy만 쓰고, 7351(관리 화면)은 서버 안에서만 열린다.
+    expose:
+      - "7350"
+      - "7351"
+
+  # 매일 데이터베이스 백업(2026-11-27): 한국 시간 새벽 4시에 서버 안 볼륨(dbbackup)에 하나씩, 7일 치를 남긴다.
+  # 서버 고장까지 막으려면 Vultr 자동 백업이나 스냅숏도 함께 쓴다(server/README.md '사람이 많아지면').
+  db-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      # tzdata 없이도 한국 시간이 되도록 POSIX 표기(UTC+9)를 쓴다.
+      TZ: UTC-9
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        while true; do
+          if [ "$$(date +%H)" = "04" ] && [ ! -f "/backups/nakama-$$(date +%F).dump" ]; then
+            pg_dump -h postgres -U nakama -d nakama -Fc -f /backups/.partial &&
+            mv /backups/.partial "/backups/nakama-$$(date +%F).dump" &&
+            find /backups -name 'nakama-*.dump' -mtime +7 -delete;
+          fi;
+          sleep 600;
+        done
+    volumes:
+      - dbbackup:/backups
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - nakama
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE: ${SITE}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  dbbackup:
+  caddy_data:
+  caddy_config:
