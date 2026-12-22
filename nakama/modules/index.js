@@ -8,7 +8,7 @@ var LEADERBOARD_ENDLESS = "endless_best";
 // 규칙 수치(data/rules.json과 맞춘다): 웨이브 한 번은 아무리 빨라도 예고 380 + 켜짐 450 + 쉼 200ms.
 var TICK_MS = 20, FIRST_WAVE_MS = 900, MIN_WAVE_MS = 1030, MAX_SCORE_PER_WAVE = 7, MAX_SCORE_K = 1.5;
 var MAX_TICKS = 90000;           // 30분
-var MAX_RECORD = 200000;         // 글자
+var MAX_RECORD = 800000;         // 글자(입력은 0.1 단위라 보통 한 판에 수십 KB)
 var GHOST_POOL = "ghost_";       // + 날짜(YYYYMMDD): 그날 8인 대전 기록, 모두가 읽음
 
 function bad(msg) { return { message: msg, code: 3 }; }
