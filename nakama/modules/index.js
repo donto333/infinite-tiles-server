@@ -98,9 +98,65 @@ function beforeAuthenticateDevice(ctx, logger, nk, data) {
     var rows = nk.sqlQuery("SELECT user_id::text AS id FROM public.user_device WHERE id = $1", [String(id)]);
     if (rows && rows.length) userId = String(rows[0].id);
   } catch (e) { logger.warn("기기 계정을 찾지 못함: %s", String(e)); }
+  // 구글 계정 열쇠(g-…)로는 새 계정을 만들지 않는다. 없으면 다른 휴대폰에서 지운 계정이다.
+  if (!userId && isGoogleKey(id)) throw { message: "TILES_GONE", code: 5 };
   if (!userId && ctx.clientIp && tooMany(nk, "newacc", ctx.clientIp, 200)) throw { message: "잠시 뒤 다시 해 주세요", code: 8 };
   var s = activeSanction(nk, logger, userId);
   if (s) throw sanctionError(s);
+  return data;
+}
+
+// ───── 구글 로그인(2026-12-23) ─────
+// 게임은 구글이 준 로그인 표(ID 토큰)를 보내고, 서명·기한은 Nakama가 구글 공개 열쇠로 확인한다. Nakama는 '어느 앱에 준 표인지'(aud)를
+// 보지 않으므로 여기서 우리 앱 것만 받는다. 안 그러면 다른 앱이 받은 표로 남의 계정에 들어올 수 있다.
+var GOOGLE_CLIENT_ID = "579201900207-726ei7vskrb894n0pihqhj988cjqdvvh.apps.googleusercontent.com";
+function isGoogleKey(id) { return /^g-[a-f0-9]{32}$/.test(String(id)); }
+function googleClaims(nk, token) {
+  var parts = String(token || "").split(".");
+  if (parts.length !== 3 || String(token).length > 6000) throw bad("구글 로그인 표가 이상해요");
+  var c;
+  try { c = JSON.parse(nk.binaryToString(nk.base64UrlDecode(parts[1], false))); } catch (e) { throw bad("구글 로그인 표가 이상해요"); }
+  if (!c || c.aud !== GOOGLE_CLIENT_ID || (c.iss !== "https://accounts.google.com" && c.iss !== "accounts.google.com") || !c.sub) throw bad("다른 앱의 구글 로그인 표예요");
+  return c;
+}
+function beforeAuthenticateGoogle(ctx, logger, nk, data) {
+  if (ctx.clientIp && tooMany(nk, "google", ctx.clientIp, 300)) throw { message: "잠시 뒤 다시 해 주세요", code: 8 };
+  var c = googleClaims(nk, data && data.account && data.account.token);
+  // 이미 연결된 계정만 들어온다. 새로 연결하는 것은 게스트로 들어온 뒤 link로 한다.
+  data.create = false; data.username = ""; data.account.vars = {};
+  var rows = nk.sqlQuery("SELECT id::text AS id FROM public.users WHERE google_id = $1", [String(c.sub)]);
+  if (!rows || !rows.length) throw { message: "TILES_NOLINK", code: 5 };
+  var s = activeSanction(nk, logger, String(rows[0].id));
+  if (s) throw sanctionError(s);
+  return data;
+}
+function beforeLinkGoogle(ctx, logger, nk, data) {
+  requireUser(ctx, logger, nk);
+  googleClaims(nk, data && data.token);
+  data.vars = {};
+  return data;
+}
+// Nakama가 구글의 이름·사진·메일을 계정에 적으므로 바로 지운다(구글 계정 번호만 남긴다).
+function dropGoogleProfile(nk, logger, where, value) {
+  try { nk.sqlExec("UPDATE public.users SET display_name = NULL, avatar_url = NULL, email = NULL WHERE " + where, [value]); }
+  catch (e) { logger.error("구글 정보 지우기 실패: %s", String(e)); }
+}
+function afterAuthenticateGoogle(ctx, logger, nk, session, request) {
+  dropGoogleProfile(nk, logger, "google_id = $1", String(googleClaims(nk, request.account.token).sub));
+}
+function afterLinkGoogle(ctx, logger, nk, out, request) { dropGoogleProfile(nk, logger, "id = $1::uuid", ctx.userId); }
+// 구글로 들어온 휴대폰에 열쇠를 하나 붙여 둔다(다음부터 구글 창 없이 들어옴). 한 계정에 10개까지, 넘으면 아무거나 하나를 뺀다.
+function beforeLinkDevice(ctx, logger, nk, data) {
+  requireUser(ctx, logger, nk);
+  if (!data || !isGoogleKey(data.id)) throw bad("붙일 수 없는 기기예요");
+  data.vars = {};
+  var me = nk.sqlQuery("SELECT google_id FROM public.users WHERE id = $1::uuid", [ctx.userId]);
+  if (!me.length || !me[0].google_id) throw bad("구글 계정이 아니에요");
+  nk.sqlExec("DELETE FROM public.user_device WHERE user_id = $1::uuid AND id LIKE 'g-%' AND id NOT IN (SELECT id FROM public.user_device WHERE user_id = $1::uuid AND id LIKE 'g-%' LIMIT 9)", [ctx.userId]);
+  return data;
+}
+function beforeUnlinkDevice(ctx, logger, nk, data) {
+  if (!ctx.userId || !data || !isGoogleKey(data.id)) throw bad("뗄 수 없는 기기예요");
   return data;
 }
 
@@ -452,6 +508,13 @@ function InitModule(ctx, logger, nk, initializer) {
   initializer.registerRpc("claim_purchase", rpcClaimPurchase);
   initializer.registerRpc("my_grants", rpcMyGrants);
   initializer.registerBeforeAuthenticateDevice(beforeAuthenticateDevice);
+  initializer.registerBeforeAuthenticateGoogle(beforeAuthenticateGoogle);
+  initializer.registerAfterAuthenticateGoogle(afterAuthenticateGoogle);
+  initializer.registerBeforeLinkGoogle(beforeLinkGoogle);
+  initializer.registerAfterLinkGoogle(afterLinkGoogle);
+  initializer.registerBeforeUnlinkGoogle(blocked);
+  initializer.registerBeforeLinkDevice(beforeLinkDevice);
+  initializer.registerBeforeUnlinkDevice(beforeUnlinkDevice);
   initializer.registerBeforeWriteStorageObjects(beforeWriteStorage);
   initializer.registerBeforeReadStorageObjects(beforeReadStorage);
   initializer.registerRtBefore("MatchmakerAdd", beforeMatchmakerAdd);
@@ -460,14 +523,11 @@ function InitModule(ctx, logger, nk, initializer) {
   initializer.registerBeforeDeleteStorageObjects(blocked);
   initializer.registerBeforeAuthenticateCustom(blocked);
   initializer.registerBeforeAuthenticateEmail(blocked);
-  initializer.registerBeforeAuthenticateGoogle(blocked);
   initializer.registerBeforeAuthenticateFacebook(blocked);
   initializer.registerBeforeAuthenticateApple(blocked);
   initializer.registerBeforeAuthenticateSteam(blocked);
   initializer.registerBeforeLinkCustom(blocked);
-  initializer.registerBeforeLinkDevice(blocked);
   initializer.registerBeforeLinkEmail(blocked);
-  initializer.registerBeforeUnlinkDevice(blocked);
   initializer.registerBeforeUpdateAccount(blocked);
   initializer.registerBeforeDeleteAccount(blocked);
   initializer.registerBeforeGetUsers(blocked);

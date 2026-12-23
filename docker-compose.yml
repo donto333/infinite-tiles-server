@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
     environment:
       # 모듈(nakama/modules)이나 봉인 파일을 바꾸면 올려서 Nakama를 다시 켠다.
-      MODULES_VERSION: "8"
+      MODULES_VERSION: "9"
     depends_on:
       postgres:
         condition: service_healthy
