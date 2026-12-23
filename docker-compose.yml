@@ -37,7 +37,7 @@ services:
     pull_policy: build
     environment:
       # sealed/를 바꾸면 올린다(다시 풀고 Nakama·콘솔도 다시 켜지게).
-      SEAL_REVISION: "1"
+      SEAL_REVISION: "2"
     volumes:
       - ./sealed:/sealed:ro
       - sealkey:/sealkey
@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
     environment:
       # 모듈(nakama/modules)이나 봉인 파일을 바꾸면 올려서 Nakama를 다시 켠다.
-      MODULES_VERSION: "6"
+      MODULES_VERSION: "7"
     depends_on:
       postgres:
         condition: service_healthy
@@ -143,7 +143,7 @@ services:
     restart: unless-stopped
     environment:
       NAKAMA_CONSOLE_PASSWORD: ${CONSOLE_PASSWORD}
-      SEAL_REVISION: "1"
+      SEAL_REVISION: "2"
     depends_on:
       operator-init:
         condition: service_completed_successfully
