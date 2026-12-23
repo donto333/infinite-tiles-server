@@ -31,27 +31,50 @@ services:
       timeout: 5s
       retries: 20
 
+  # 봉인 풀기(2026-12-23): 저장소의 봉인 파일(sealed/)을 서버만 가진 열쇠로 푼다. 판 검증기(verify.js)·콘솔 비밀번호·알림·결제 열쇠.
+  seal:
+    build: ./seal
+    pull_policy: build
+    environment:
+      # sealed/를 바꾸면 올린다(다시 풀고 Nakama·콘솔도 다시 켜지게).
+      SEAL_REVISION: "1"
+    volumes:
+      - ./sealed:/sealed:ro
+      - sealkey:/sealkey
+      - sealpub:/pub
+      - opened:/opened
+
   nakama:
     image: heroiclabs/nakama:3.22.0
     restart: unless-stopped
     environment:
-      # 모듈(nakama/modules)을 바꾸면 올려서 Nakama를 다시 켠다.
-      MODULES_VERSION: "5"
+      # 모듈(nakama/modules)이나 봉인 파일을 바꾸면 올려서 Nakama를 다시 켠다.
+      MODULES_VERSION: "6"
     depends_on:
       postgres:
         condition: service_healthy
+      seal:
+        condition: service_completed_successfully
     # http_key(서버끼리 부르는 열쇠, 2026-12-23 보안 점검): 기본값 defaulthttpkey면 누구나 로그인 없이 RPC를 부를 수 있어
-    # 비밀값(POSTGRES_PASSWORD)으로 만든다. 게임은 쓰지 않는다. -x는 명령을 로그에 찍으므로 -ec만 쓴다.
+    # 비밀값(POSTGRES_PASSWORD)으로 만든다. session.encryption_key도 기본값(defaultencryptionkey)이면 누구나 로그인 표를
+    # 꾸며 남의 계정으로 들어올 수 있으므로 반드시 비밀값으로 둔다. -x는 명령을 로그에 찍으므로 -ec만 쓴다.
     entrypoint:
       - /bin/sh
       - -ec
       - >
+        mkdir -p /tmp/modules && cp /nakama/data/modules/index.js /tmp/modules/index.js;
+        if [ -s /opened/verify.js ]; then printf '\n' >> /tmp/modules/index.js; cat /opened/verify.js >> /tmp/modules/index.js; fi;
+        if [ -s /opened/iap.yml ]; then cp /opened/iap.yml /tmp/server.yml; else echo '{}' > /tmp/server.yml; fi;
         /nakama/nakama migrate up --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama &&
-        exec /nakama/nakama --name tiles1
+        exec /nakama/nakama --config /tmp/server.yml --name tiles1
         --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama
         --socket.server_key ${SERVER_KEY}
+        --runtime.path /tmp/modules
         --runtime.js_entrypoint index.js
         --session.token_expiry_sec 604800
+        --session.encryption_key enc${POSTGRES_PASSWORD}
+        --session.refresh_encryption_key ref${POSTGRES_PASSWORD}
+        --console.signing_key sig${POSTGRES_PASSWORD}
         --database.max_open_conns 100
         --matchmaker.interval_sec 2
         --socket.max_request_size_bytes 1048576
@@ -61,7 +84,8 @@ services:
         --console.password ${CONSOLE_PASSWORD}
         --logger.level INFO
     volumes:
-      - ./nakama/modules:/nakama/data/modules
+      - ./nakama/modules:/nakama/data/modules:ro
+      - opened:/opened:ro
     # 바깥에 직접 열지 않는다. 7350(API)은 Caddy만 쓰고, 7351(관리 화면)은 서버 안에서만 열린다.
     expose:
       - "7350"
@@ -88,10 +112,50 @@ services:
             mv /backups/.partial "/backups/nakama-$$(date +%F).dump" &&
             find /backups -name 'nakama-*.dump' -mtime +7 -delete;
           fi;
+          last=$$(ls -t /backups/nakama-*.dump 2>/dev/null | head -n 1);
+          if [ -n "$$last" ]; then stat -c '%Y %s' "$$last"; else echo '0 0'; fi > /status/.last && mv /status/.last /status/last;
           sleep 600;
         done
     volumes:
       - dbbackup:/backups
+      # 마지막 백업의 시각·크기만 콘솔에 알려 준다.
+      - backup_status:/status
+
+  # 운영 표와 제한된 콘솔 계정 만들기(2026-12-23).
+  operator-init:
+    image: postgres:16-alpine
+    entrypoint: ["/bin/sh", "/provision/provision.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGCONNECT_TIMEOUT: "4"
+      # operator/schema.sql을 바꾸면 올린다.
+      SCHEMA_REVISION: "1"
+    depends_on:
+      nakama:
+        condition: service_started
+    volumes:
+      - ./operator:/provision:ro
+      - operator_secrets:/operator-secrets
+
+  operator:
+    build: ./operator
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      NAKAMA_CONSOLE_PASSWORD: ${CONSOLE_PASSWORD}
+      SEAL_REVISION: "1"
+    depends_on:
+      operator-init:
+        condition: service_completed_successfully
+    volumes:
+      - operator_secrets:/operator-secrets:ro
+      - opened:/opened:ro
+      - backup_status:/backup-status:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   caddy:
     image: caddy:2-alpine
@@ -105,11 +169,17 @@ services:
       SITE: ${SITE}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - sealpub:/srv/seal:ro
       - caddy_data:/data
       - caddy_config:/config
 
 volumes:
   pgdata:
   dbbackup:
+  backup_status:
+  sealkey:
+  sealpub:
+  opened:
+  operator_secrets:
   caddy_data:
   caddy_config:

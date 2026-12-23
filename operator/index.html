@@ -1,0 +1,34 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>무한의 발판 운영</title>
+<style>
+:root{color-scheme:dark}body{margin:0;background:#14152b;color:#eef;font:15px/1.6 system-ui,sans-serif}main{max-width:1000px;margin:auto;padding:16px}
+h1{font-size:20px}h2{font-size:16px;margin:26px 0 8px;color:#ffd23f}button,input,select{font:inherit;border-radius:8px;border:1px solid #4a4d80;background:#232547;color:#eef;padding:6px 12px}
+button{cursor:pointer}button.red{background:#7a2233}nav button.on{background:#ffd23f;color:#222}table{width:100%;border-collapse:collapse}td,th{padding:6px 8px;border-bottom:1px solid #2e3160;text-align:left;vertical-align:top}
+.warn{background:#7a2233;padding:8px 12px;border-radius:8px;margin:8px 0}.dim{color:#99b}.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}a{color:#7fd8ff;cursor:pointer}.wrap{overflow:auto}
+</style><main><h1>무한의 발판 운영 콘솔</h1><nav class="row"><button data-t="inbox">확인할 것</button><button data-t="players">플레이어</button><button data-t="status">서버 상태</button></nav><div id="v"></div></main>
+<script>
+const V=document.getElementById("v"),E=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a)k.startsWith("on")?e[k]=a[k]:e.setAttribute(k,a[k]);e.append(...c.map(x=>x??""));return e};
+const D=s=>s?new Date(s).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"short",timeStyle:"short"}):"-",N=v=>v==null?"-":Number(v).toLocaleString();
+const K={worth_jump:"재산이 한 번에 크게 늘어남",worth_day:"하루 동안 재산이 크게 늘어남",worth_first:"첫 저장부터 재산이 많음",level_jump:"레벨이 갑자기 오름",save_rejected:"말이 안 되는 저장(막음)",run_rejected:"이상한 판 기록(막음)",run_mismatch:"판을 다시 돌린 점수와 다름(막음)",name:"이름 신고",cheat:"부정행위 신고",warn:"경고",suspend:"기간 정지",ban:"영구 정지"};
+const G=async u=>{const r=await fetch("api/"+u);const j=await r.json();if(!r.ok)throw Error(j.error);return j};
+const A=async(b,ask)=>{if(ask&&!confirm(ask))return;const r=await fetch("api/act",{method:"POST",headers:{"Content-Type":"application/json","X-Operator-Action":"1"},body:JSON.stringify(b)});const j=await r.json();if(!r.ok)alert(j.error);show()};
+const T=(h,rows)=>rows.length?E("div",{class:"wrap"},E("table",{},E("tr",{},...h.map(x=>E("th",{},x))),...rows.map(r=>E("tr",{},...r.map(c=>E("td",{},c)))))):E("p",{class:"dim"},"없음");
+const P=(id,n)=>E("a",{onclick:()=>go("player",id)},n||id.slice(0,8)),J=d=>Object.entries(d||{}).map(([k,v])=>k+" "+v).join(", ");
+let tab="inbox",arg="";const go=(t,a="")=>{tab=t;arg=a;show()};
+const S={
+async inbox(){const d=await G("inbox");return[E("h2",{},"이상 계정"),T(["언제","누구","무엇","자세히",""],d.flags.map(f=>[D(f.created_at),P(f.user_id,f.nickname),K[f.kind]||f.kind,J(f.detail),E("button",{onclick:()=>A({do:"reviewed",user_id:f.user_id})},"확인함")])),
+ E("h2",{},"신고"),T(["언제","누구","무엇","몇 명",""],d.reports.map(f=>[D(f.created_at),P(f.user_id,f.name||f.nickname),K[f.kind],N(f.n),E("button",{onclick:()=>A({do:"reviewed",user_id:f.user_id})},"확인함")])),
+ E("h2",{},"지금 정지 중"),T(["누구","무엇","사유","풀리는 때",""],d.active.map(s=>[P(s.user_id,s.nickname),K[s.kind],s.reason,s.until?D(s.until):"-",E("button",{onclick:()=>A({do:"lift",id:s.id},"정지를 풀까요?")},"풀기")]))]},
+async players(){const i=E("input",{placeholder:"닉네임이나 계정 번호",value:arg}),d=await G("players?q="+encodeURIComponent(arg));i.onkeydown=e=>{if(e.key=="Enter")go("players",i.value.trim())};
+ return[E("div",{class:"row"},i,E("button",{onclick:()=>go("players",i.value.trim())},"찾기"),E("span",{class:"dim"},"모두 "+N(d.total)+"명, 최근 저장한 순서")),T(["닉네임","레벨","코인","최고(기기)","랭킹","캐릭터","마지막 저장","상태"],d.rows.map(p=>[P(p.id,p.nickname||"(이름 없음)"),N(p.level),N(p.wallet),N(p.best),N(p.ranked),N(p.owned),D(p.saved_at),(p.sanction?K[p.sanction]+" ":"")+(p.hidden?"이름 가림":"")]))]},
+async player(){const d=await G("player?id="+arg),p=d.player,k=E("select",{},...["warn","suspend","ban"].map(x=>E("option",{value:x},K[x]))),n=E("input",{type:"number",min:1,max:365,value:7,style:"width:70px"}),r=E("input",{placeholder:"사유(플레이어에게 보임)",style:"flex:1;min-width:200px"});
+ return[E("h2",{},(p.nickname||"(이름 없음)")+" · "+p.id),E("p",{},`레벨 ${N(p.level)} · 코인 ${N(p.wallet)} · 캐릭터 ${N(p.owned)} · 랭킹 점수 ${N(p.ranked)} · 구매 ${N(p.purchases)} · 가입 ${D(p.created_at)} · 저장 ${D(p.saved_at)}`),
+ E("div",{class:"row"},k,n,"일",r,E("button",{class:"red",onclick:()=>A({do:"sanction",user_id:p.id,kind:k.value,days:k.value=="suspend"?+n.value:null,reason:r.value},"이 계정에 '"+K[k.value]+"'을(를) 할까요?")},"제재")),
+ E("div",{class:"row"},E("button",{onclick:()=>A({do:"hide",user_id:p.id,on:!p.hidden})},p.hidden?"이름 다시 보이기":"이름 가리기"),E("button",{class:"red",onclick:()=>A({do:"drop_rank",user_id:p.id},"랭킹과 고스트 기록을 지울까요? 되돌릴 수 없어요.")},"랭킹 기록 지우기"),E("button",{onclick:()=>A({do:"exempt",user_id:p.id,on:!p.exempt})},p.exempt?"다시 감시하기":"감시 제외(시험 계정)"),E("button",{onclick:()=>A({do:"reviewed",user_id:p.id})},"모두 확인함")),
+ E("h2",{},"이상 기록"),T(["언제","무엇","자세히","확인"],d.flags.map(f=>[D(f.created_at),K[f.kind]||f.kind,J(f.detail),f.reviewed?"함":""])),E("h2",{},"받은 신고"),T(["마지막","무엇","그때 이름","몇 명"],d.reports.map(f=>[D(f.at),K[f.kind],f.name,N(f.n)])),
+ E("h2",{},"제재"),T(["언제","무엇","사유","풀리는 때",""],d.sanctions.map(s=>[D(s.created_at),K[s.kind],s.reason,s.until?D(s.until):"-",s.lifted_at?"풂 "+D(s.lifted_at):E("button",{onclick:()=>A({do:"lift",id:s.id},"풀까요?")},"풀기")])),E("h2",{},"구매"),T(["언제","상품","준 것"],d.grants.map(g=>[D(g.created_at),g.product,J(g.value)]))]},
+async status(){const d=await G("status"),m=d.latest||{},mx=k=>Math.max(0,...d.points.map(p=>p[k]||0));
+ return[...d.problems.map(x=>E("div",{class:"warn"},x)),E("p",{},`플레이어 ${N(d.players.n)}명 · 하루 안에 저장 ${N(d.players.today)}명`),T(["","지금","하루 최대"],[["CPU",N(m.cpu)+"%",N(mx("cpu"))+"%"],["메모리",N(m.memory)+"%",N(mx("memory"))+"%"],["디스크",N(m.disk)+"%",N(mx("disk"))+"%"],["동시 접속",N(m.sessions),N(mx("sessions"))],["데이터베이스",N(m.db_mb)+"MB",""]]),
+ E("p",{class:"dim"},"텔레그램 알림 "+(d.telegram?"켜짐":"아직 없음")+" · 구글 결제 확인 열쇠 "+(d.iap?"있음":"아직 없음")+" · 마지막 측정 "+D(m.at)),E("h2",{},"콘솔에 들어온 곳"),T(["주소","처음","마지막"],d.logins.map(l=>[l.ip,D(l.first_at),D(l.last_at)]))]}};
+async function show(){document.querySelectorAll("nav button").forEach(b=>b.className=b.dataset.t==tab?"on":"");try{V.replaceChildren(...await S[tab]())}catch(e){V.replaceChildren(E("div",{class:"warn"},e.message))}}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.t));show();
+</script></html>

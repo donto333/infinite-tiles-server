@@ -1,6 +1,19 @@
 # https 주소(SITE)로 들어온 요청을 Nakama API로 넘긴다. 인증서(Let's Encrypt)는 Caddy가 알아서 받고 갱신한다.
 {$SITE} {
 	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# 봉인할 때 쓰는 공개 열쇠(tools/build_server.py seal). 공개해도 되는 값이다.
+	handle /seal.pub {
+		root * /srv/seal
+		file_server
+	}
+	redir /operator /operator/ 308
+	handle_path /operator/* {
+		reverse_proxy operator:8080
+	}
 	handle {
 		reverse_proxy nakama:7350
 	}
