@@ -180,11 +180,23 @@ def telegram(text):
         return False
 
 
+def cleanup():
+    try:
+        with database(write=True) as db:
+            n = db.execute("SELECT public.tile_cleanup() AS n").fetchone()["n"]
+        print("보관 기간 지난 것 정리, 지운 계정", n, flush=True)
+    except Exception as e:
+        print("정리 실패:", type(e).__name__, flush=True)
+
+
 def watch():
-    prev, known, last_flag, last_report = cpu_times(), {}, None, None
+    prev, known, last_flag, last_report, cleaned = cpu_times(), {}, None, None, ""
     while True:
         time.sleep(METRIC_SECONDS)
         found = {}
+        if cleaned != time.strftime("%F"):
+            cleaned = time.strftime("%F")
+            cleanup()
         try:
             cur = cpu_times()
             total, idle = cur[0] - prev[0], cur[1] - prev[1]

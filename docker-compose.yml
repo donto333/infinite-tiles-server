@@ -49,7 +49,7 @@ services:
     restart: unless-stopped
     environment:
       # 모듈(nakama/modules)이나 봉인 파일을 바꾸면 올려서 Nakama를 다시 켠다.
-      MODULES_VERSION: "7"
+      MODULES_VERSION: "8"
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,13 +64,14 @@ services:
       - >
         mkdir -p /tmp/modules && cp /nakama/data/modules/index.js /tmp/modules/index.js;
         if [ -s /opened/verify.js ]; then printf '\n' >> /tmp/modules/index.js; cat /opened/verify.js >> /tmp/modules/index.js; fi;
-        if [ -s /opened/iap.yml ]; then cp /opened/iap.yml /tmp/server.yml; else echo '{}' > /tmp/server.yml; fi;
+        SHOP="";
+        if [ -s /opened/iap.yml ]; then cp /opened/iap.yml /tmp/server.yml; SHOP="--runtime.env IAP_READY=1"; else echo '{}' > /tmp/server.yml; fi;
         /nakama/nakama migrate up --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama &&
         exec /nakama/nakama --config /tmp/server.yml --name tiles1
         --database.address nakama:${POSTGRES_PASSWORD}@postgres:5432/nakama
         --socket.server_key ${SERVER_KEY}
         --runtime.path /tmp/modules
-        --runtime.js_entrypoint index.js
+        --runtime.js_entrypoint index.js $$SHOP
         --session.token_expiry_sec 604800
         --session.encryption_key enc${POSTGRES_PASSWORD}
         --session.refresh_encryption_key ref${POSTGRES_PASSWORD}
@@ -129,7 +130,7 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGCONNECT_TIMEOUT: "4"
       # operator/schema.sql을 바꾸면 올린다.
-      SCHEMA_REVISION: "1"
+      SCHEMA_REVISION: "2"
     depends_on:
       nakama:
         condition: service_started

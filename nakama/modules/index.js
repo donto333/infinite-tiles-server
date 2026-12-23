@@ -427,7 +427,7 @@ function rpcMyGrants(ctx, logger, nk, payload) {
 }
 
 function rpcPing(ctx, logger, nk, payload) {
-  return JSON.stringify({ ok: true, time: Date.now(), verify: typeof replayRun === "function" });
+  return JSON.stringify({ ok: true, time: Date.now(), verify: typeof replayRun === "function", shop: !!(ctx.env && ctx.env.IAP_READY) });
 }
 
 function rpcDeleteMyAccount(ctx, logger, nk, payload) {
